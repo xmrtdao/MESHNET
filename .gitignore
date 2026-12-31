@@ -2,3 +2,5 @@ node_modules/
 hub-data.json
 *.local.json
 .DS_Store
+__pycache__/
+*.pyc

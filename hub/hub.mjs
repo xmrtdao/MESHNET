@@ -3,7 +3,8 @@
 // the mobilemonero fleet hub; implements protocol/ v0.1 over Wi-Fi/LAN.
 //
 // Run:  node hub/hub.mjs [--port 8787] [--data ./hub-data.json] [--name "My Hub"]
-// Env:  MESHNET_PORT, MESHNET_DATA, MESHNET_NAME
+//       [--backbone meshtastic --bridge http://127.0.0.1:8790 --profile US915_LONG_FAST]
+// Env:  MESHNET_PORT, MESHNET_DATA, MESHNET_NAME, MESHNET_BACKBONE, MESHNET_BRIDGE, MESHNET_PROFILE
 
 import { createServer } from 'node:http';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -11,12 +12,17 @@ import {
   createIdentity, identityFromKeys, createEnvelope, verifyEnvelope, isExpired,
   makeReceipt, canonical, CHANNEL_TTL_MS, randomId,
 } from '../protocol/mesh.mjs';
+import { AirtimeFirewall } from '../backbone/firewall.mjs';
+import { Reassembler } from '../backbone/fragment.mjs';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const PORT = Number(opt('--port', process.env.MESHNET_PORT || 8787));
 const DATA_FILE = opt('--data', process.env.MESHNET_DATA || new URL('./hub-data.json', import.meta.url).pathname);
 const HUB_NAME = opt('--name', process.env.MESHNET_NAME || 'Bridge Hub');
+const BACKBONE = opt('--backbone', process.env.MESHNET_BACKBONE || ''); // e.g. 'meshtastic'
+const BRIDGE_URL = opt('--bridge', process.env.MESHNET_BRIDGE || 'http://127.0.0.1:8790');
+const BACKBONE_PROFILE = opt('--profile', process.env.MESHNET_PROFILE || 'US915_LONG_FAST');
 
 // ---------------------------------------------------------------- state
 let state = loadState();
@@ -51,6 +57,47 @@ function save() {
   }, 150);
 }
 const hubId = () => state.hub.identity.id;
+
+// ---------------------------------------------------------------- backbone (LoRa)
+const backbone = {
+  enabled: BACKBONE === 'meshtastic',
+  firewall: BACKBONE === 'meshtastic' ? new AirtimeFirewall(BACKBONE_PROFILE) : null,
+  reassembler: new Reassembler(),
+  stats: { rxFrames: 0, rxEnvelopes: 0, txEnvelopes: 0, txFrames: 0, bridgeErrors: 0 },
+};
+async function bridgeSendFrame(frameBuf) {
+  try {
+    const r = await fetch(BRIDGE_URL + '/send', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ frame_b64: frameBuf.toString('base64') }),
+    });
+    return r.ok;
+  } catch { backbone.stats.bridgeErrors++; return false; }
+}
+async function backboneDrain() {
+  if (!backbone.enabled) return 0;
+  const ready = backbone.firewall.drain();
+  let sent = 0;
+  for (const { env, frames } of ready) {
+    for (const f of frames) {
+      if (await bridgeSendFrame(f)) { backbone.stats.txFrames++; }
+    }
+    backbone.stats.txEnvelopes++; sent++;
+  }
+  return sent;
+}
+function backboneEnqueue(env) {
+  if (!backbone.enabled) return { queued: false, reason: 'backbone-disabled' };
+  // Only relay traffic that is meant to leave this hub: broadcasts, geohash,
+  // service-addressed, and DMs whose recipient is not local (unknown here).
+  const local = state.identities[env.to];
+  if (env.to && !env.to.startsWith('@') && env.to !== '*' && !env.to.startsWith('#geo:') && local) {
+    return { queued: false, reason: 'local-dm' };
+  }
+  const r = backbone.firewall.enqueue(env);
+  if (r.queued) setImmediate(() => backboneDrain().catch(() => {}));
+  return r;
+}
 
 // ---------------------------------------------------------------- envelope intake
 function registerIdentity(identityLike) {
@@ -98,6 +145,7 @@ function ingest(env, { fromRelay = false } = {}) {
   state.envelopes.push(env);
   state.counters.received++;
   route(env);
+  backboneEnqueue(env); // relay eligible copies over LoRa (firewall decides)
   save();
   return { ok: true, id: env.id };
 }
@@ -330,6 +378,35 @@ const server = createServer(async (req, res) => {
     save();
     return sendJson(res, 200, { ok: r.ok, fromId: ident.id, answer: answerEnv?.body?.answer || null, answerEnvelope: answerEnv || null });
   }
+  // ---- backbone (Meshtastic bridge) ----
+  if (path === '/api/backbone/status' && req.method === 'GET') {
+    return sendJson(res, 200, {
+      enabled: backbone.enabled, profile: backbone.firewall?.profileName || null,
+      bridge: BRIDGE_URL, stats: backbone.stats,
+      firewall: backbone.firewall?.statsSnapshot() || null,
+    });
+  }
+  if (path === '/api/backbone/rx' && req.method === 'POST') {
+    // Called by backbone/meshtastic_bridge.py for every PRIVATE_APP frame received.
+    const b = await readBody(req);
+    backbone.stats.rxFrames++;
+    let env = null;
+    try { env = backbone.reassembler.feed(Buffer.from(b.frame_b64 || '', 'base64')); } catch { env = null; }
+    if (!env) return sendJson(res, 200, { ok: true, complete: false });
+    backbone.stats.rxEnvelopes++;
+    const r = ingest(env, { fromRelay: true });
+    return sendJson(res, 200, { ok: r.ok, complete: true, id: env.id, reason: r.reason || null });
+  }
+  if (path === '/api/backbone/tx' && req.method === 'POST') {
+    // Queue a locally-originated envelope for LoRa relay (firewall-gated).
+    const env = await readBody(req);
+    const r = backboneEnqueue(env);
+    return sendJson(res, r.queued ? 200 : 400, { ok: !!r.queued, reason: r.reason || null });
+  }
+  if (path === '/api/backbone/drain' && req.method === 'POST') {
+    const n = await backboneDrain();
+    return sendJson(res, 200, { ok: true, transmitted: n });
+  }
   if (path === '/api/cleanup' && req.method === 'POST') {
     const before = state.envelopes.length;
     state.envelopes = state.envelopes.filter(e => !isExpired(e));
@@ -346,5 +423,6 @@ server.listen(PORT, () => {
   console.log(`\n  MESHNET Bridge Hub — "${state.hub.name}"`);
   console.log(`  Hub ID: ${hubId()}`);
   console.log(`  Console: http://127.0.0.1:${PORT}/`);
-  console.log(`  Data:    ${DATA_FILE}\n`);
+  console.log(`  Data:    ${DATA_FILE}`);
+  console.log(`  Backbone: ${backbone.enabled ? `meshtastic via ${BRIDGE_URL} (profile ${BACKBONE_PROFILE})` : 'disabled (Wi-Fi/LAN only)'}\n`);
 });

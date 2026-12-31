@@ -1,0 +1,43 @@
+{
+  "$comment": "Region radio profiles for the airtime firewall. Meshtastic device config (LoRa region, modem preset) must match the profile the hub runs with — mismatch = illegal or unreachable. dutyCycle/windowMs drive the firewall budget; airtimeMsPerByte is a planning estimate per SF/BW preset (refine with field measurements).",
+  "profiles": {
+    "US915_LONG_FAST": {
+      "meshtasticRegion": "US",
+      "modemPreset": "LONG_FAST",
+      "spreadingFactor": 11, "bandwidthHz": 250000,
+      "dutyCycle": 1.0,
+      "dutyNote": "FCC: no duty-cycle % limit; constraint is dwell time (<=400ms per hop, enforced by firmware airtime calc) + fair-use. Firewall budget = hub policy cap, not law.",
+      "policyBudgetMsPerHour": 120000,
+      "airtimeMsPerByte": 0.35,
+      "maxPayloadBytes": 512
+    },
+    "EU868_LONG_FAST": {
+      "meshtasticRegion": "EU_868",
+      "modemPreset": "LONG_FAST",
+      "spreadingFactor": 11, "bandwidthHz": 250000,
+      "dutyCycle": 0.01,
+      "dutyNote": "ETSI sub-band duty cycle 1% = 36s/hour. Firewall enforces as law.",
+      "airtimeMsPerByte": 0.9,
+      "maxPayloadBytes": 512
+    },
+    "EU868_MEDIUM_SLOW": {
+      "meshtasticRegion": "EU_868",
+      "modemPreset": "MEDIUM_SLOW",
+      "spreadingFactor": 10, "bandwidthHz": 125000,
+      "dutyCycle": 0.01,
+      "dutyNote": "ETSI 1%. Lower SF = shorter airtime per byte, more bytes/hour budget.",
+      "airtimeMsPerByte": 0.55,
+      "maxPayloadBytes": 512
+    },
+    "ANZ915_LONG_FAST": {
+      "meshtasticRegion": "ANZ",
+      "modemPreset": "LONG_FAST",
+      "spreadingFactor": 11, "bandwidthHz": 250000,
+      "dutyCycle": 0.01,
+      "dutyNote": "ACMA class licence: follow local LIPD duty-cycle guidance; 1% assumed conservatively.",
+      "airtimeMsPerByte": 0.35,
+      "maxPayloadBytes": 512
+    }
+  },
+  "defaultProfile": "US915_LONG_FAST"
+}
