@@ -1,0 +1,34 @@
+{
+  "$comment": "MESHNET protocol v0.1 test vectors. Every adapter implementation MUST reproduce these. Keys below are throwaway test keys — never use in production.",
+  "version": 1,
+  "canonical": [
+    { "input": { "b": 2, "a": 1 }, "expected": "{\"a\":1,\"b\":2}" },
+    { "input": { "z": [{ "y": 1, "x": 2 }], "a": "s" }, "expected": "{\"a\":\"s\",\"z\":[{\"x\":2,\"y\":1}]}" }
+  ],
+  "identity": {
+    "pubkey_b64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "expected_id_prefix": "mesh1",
+    "expected_id_length": 31,
+    "note": "ID = 'mesh1' + base32(sha256(pubkey)[0:16]), lowercase, no padding."
+  },
+  "envelope": {
+    "required_fields": ["v", "id", "from", "to", "channel", "prio", "createdAt", "expiresAt", "hop", "body", "sig"],
+    "id_rule": "env_ + hex(sha256(canonical(envelope without id and sig)))[0:32]",
+    "sig_rule": "Ed25519 over canonical(envelope without sig), id included",
+    "priority_classes": { "0": "EMERGENCY", "1": "INTERACTIVE", "2": "COMMUNITY", "3": "BULK" },
+    "default_ttl_ms": {
+      "presence.heartbeat": 300000,
+      "directory.announce": 86400000,
+      "board.post": 604800000,
+      "chat.dm": 604800000,
+      "alert.emergency": 86400000,
+      "receipt.delivery": 604800000
+    }
+  },
+  "delivery": {
+    "dedup": "Hubs drop envelope IDs already in seen-set until after expiresAt.",
+    "receipt": "receipt.delivery envelope with body.ref = original envelope id, signed by recipient.",
+    "hop": "Increments per relay. ID and signature are computed at origin and never change in transit."
+  },
+  "size_limits_bytes": { "lora": 4096, "ip": 65536 }
+}

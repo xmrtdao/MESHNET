@@ -1,0 +1,17 @@
+{
+  "name": "meshnet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MESHNET — delay-tolerant mesh network: protocol-first core, Bridge Hub services, LoRa backbone, BLE leaf. No token in core; economics is a plugin.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "hub": "node hub/hub.mjs",
+    "demo": "node examples/demo.mjs",
+    "sim": "node sim/airtime.mjs",
+    "test": "node test/protocol.test.mjs"
+  },
+  "keywords": ["meshnet", "delay-tolerant-networking", "lora", "meshtastic", "offline-first", "local-first"],
+  "repository": { "type": "git", "url": "https://github.com/xmrtdao/MESHNET.git" }
+}
